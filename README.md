@@ -11,6 +11,8 @@ Push notifications and in-app messages for your native Android app: a free push 
 - Reports notification opens and clicks, and follows a notification's deep link
 - Hands your app each tapped notification's Custom Data, so you can open the right screen
 - Shows in-app messages (banner, modal, full screen, center popup, bottom sheet) with plain Android views, fitted to portrait and landscape screens — works with Compose and classic Views
+- HTML in-app messages show your app behind whatever the page leaves transparent; plain links in them open in the browser, and the back button closes them
+- A Simple in-app message can open its link from the whole card ("Also open it when the card is tapped" on the dashboard)
 - Optional device details; state and city come from the phone's IP address, or from GPS only when your app already has location permission. The SDK never asks for location.
 
 One file, two languages — use whichever your app is written in:

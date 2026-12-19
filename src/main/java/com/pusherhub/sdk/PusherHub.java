@@ -35,7 +35,9 @@ import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -783,7 +785,10 @@ public final class PusherHub {
 
         Dialog dialog = new Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar);
         boolean isFullscreen = "fullscreen".equals(message.type);
-        dialog.setCancelable(!isFullscreen);
+        // An HTML message is always fullscreen, and its page may have no way
+        // to close it — the back button always can.
+        boolean isHtml = "html".equals(message.contentMode) && message.htmlContent != null && !message.htmlContent.isEmpty();
+        dialog.setCancelable(!isFullscreen || isHtml);
         dialog.setCanceledOnTouchOutside(!isFullscreen);
 
         View contentView = buildMessageView(activity, message, action -> {
@@ -850,7 +855,30 @@ public final class PusherHub {
 
     private static View buildMessageView(Context context, InAppMessage message, InAppActionListener onAction) {
         if ("html".equals(message.contentMode) && message.htmlContent != null && !message.htmlContent.isEmpty()) {
-            return buildHtmlView(context, message, onAction);
+            // Nothing painted behind the page: what it leaves transparent
+            // shows the app. The app's own ✕ goes on top when it's switched on.
+            FrameLayout frame = new FrameLayout(context);
+            frame.addView(buildHtmlView(context, message, onAction), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            if (message.showCloseButton) {
+                float density = context.getResources().getDisplayMetrics().density;
+                TextView close = new TextView(context);
+                close.setText("✕");
+                close.setTextColor(Color.WHITE);
+                close.setTextSize(14f);
+                close.setGravity(Gravity.CENTER);
+                // Its own dark disc: the page behind it could be any colour.
+                GradientDrawable disc = new GradientDrawable();
+                disc.setShape(GradientDrawable.OVAL);
+                disc.setColor(Color.parseColor("#99000000"));
+                close.setBackground(disc);
+                close.setOnClickListener(v -> onAction.onAction(new InAppAction.Close()));
+                FrameLayout.LayoutParams closeParams = new FrameLayout.LayoutParams(dp(32, density), dp(32, density));
+                closeParams.gravity = Gravity.TOP | Gravity.END;
+                int margin = dp(12, density);
+                closeParams.setMargins(margin, margin, margin, margin);
+                frame.addView(close, closeParams);
+            }
+            return frame;
         }
 
         DisplayMetrics screen = context.getResources().getDisplayMetrics();
@@ -883,6 +911,17 @@ public final class PusherHub {
             buildBlocksContent(context, content, message.blocks, textColor, onAction);
         } else {
             buildSimpleContent(context, content, message, textColor, onAction);
+        }
+
+        // "Also open it when the card is tapped": the whole card opens the
+        // button's link, counted as a click. The ✕ sits above the card, so it
+        // still only closes. On `content` too: inside the scroll view, a tap
+        // never reaches the card itself.
+        String cardLink = message.buttonDeepLink;
+        if ("simple".equals(message.contentMode) && message.cardClick && cardLink != null && !cardLink.isEmpty()) {
+            View.OnClickListener openCard = v -> onAction.onAction(new InAppAction.OpenUrl(cardLink));
+            content.setOnClickListener(openCard);
+            card.setOnClickListener(openCard);
         }
 
         // Scrolls once the message is taller than the screen, as it can be
@@ -1110,6 +1149,31 @@ public final class PusherHub {
                 trackInAppClick(message);
             }
         }, "PushHubIamApi");
+        // Transparent, not WebView's default white: the page decides what's
+        // behind it (transparent shows the app; a colour of its own covers it).
+        webView.setBackgroundColor(Color.TRANSPARENT);
+        // A plain link in the page opens like PushHubIamApi.openUrl() — in
+        // the browser, or the app for an app link — counted as a click, and
+        // the message closes; it never loads inside the message itself.
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return request.isForMainFrame() && openLink(request.getUrl().toString());
+            }
+
+            /** Android 6 and older call this one instead. */
+            @Override
+            @SuppressWarnings("deprecation")
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return openLink(url);
+            }
+
+            private boolean openLink(String url) {
+                if (url.startsWith("about:") || url.startsWith("javascript:") || url.startsWith("data:")) return false;
+                mainHandler.post(() -> onAction.onAction(new InAppAction.OpenUrl(url)));
+                return true;
+            }
+        });
         webView.loadDataWithBaseURL(null, message.htmlContent != null ? message.htmlContent : "", "text/html", "UTF-8", null);
         return webView;
     }
@@ -1697,6 +1761,8 @@ public final class PusherHub {
         public final Integer padding;
         public final Integer dismissAfterSeconds;
         public final Map<String, Object> customData;
+        /** "Also open it when the card is tapped": the whole card opens {@link #buttonDeepLink} (Simple messages). */
+        public final boolean cardClick;
 
         InAppMessage(
                 int id,
@@ -1716,7 +1782,8 @@ public final class PusherHub {
                 String backgroundImage,
                 Integer padding,
                 Integer dismissAfterSeconds,
-                Map<String, Object> customData) {
+                Map<String, Object> customData,
+                boolean cardClick) {
             this.id = id;
             this.type = type;
             this.contentMode = contentMode;
@@ -1735,6 +1802,7 @@ public final class PusherHub {
             this.padding = padding;
             this.dismissAfterSeconds = dismissAfterSeconds;
             this.customData = customData;
+            this.cardClick = cardClick;
         }
 
         static InAppMessage fromJson(JSONObject json) throws JSONException {
@@ -1765,7 +1833,8 @@ public final class PusherHub {
                     optStringOrNull(json, "background_image"),
                     (json.has("padding") && !json.isNull("padding")) ? json.optInt("padding") : null,
                     (json.has("dismiss_after_seconds") && !json.isNull("dismiss_after_seconds")) ? json.optInt("dismiss_after_seconds") : null,
-                    customDataJson != null ? toMap(customDataJson) : null);
+                    customDataJson != null ? toMap(customDataJson) : null,
+                    json.optBoolean("card_click", false));
         }
 
         private static String optStringOrNull(JSONObject json, String key) {

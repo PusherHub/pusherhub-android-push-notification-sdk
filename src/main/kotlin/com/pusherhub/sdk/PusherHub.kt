@@ -30,7 +30,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -657,7 +659,10 @@ object PusherHub {
 
         val dialog = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         val isFullscreen = message.type == "fullscreen"
-        dialog.setCancelable(!isFullscreen)
+        // An HTML message is always fullscreen, and its page may have no way
+        // to close it — the back button always can.
+        val isHtml = message.contentMode == "html" && !message.htmlContent.isNullOrEmpty()
+        dialog.setCancelable(!isFullscreen || isHtml)
         dialog.setCanceledOnTouchOutside(!isFullscreen)
 
         val contentView = buildMessageView(activity, message) { action ->
@@ -703,7 +708,33 @@ object PusherHub {
 
     private fun buildMessageView(context: Context, message: InAppMessage, onAction: (InAppAction) -> Unit): View {
         if (message.contentMode == "html" && !message.htmlContent.isNullOrEmpty()) {
-            return buildHtmlView(context, message, onAction)
+            // Nothing painted behind the page: what it leaves transparent
+            // shows the app. The app's own ✕ goes on top when it's switched on.
+            val frame = FrameLayout(context)
+            frame.addView(buildHtmlView(context, message, onAction), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            if (message.showCloseButton) {
+                val density = context.resources.displayMetrics.density
+                frame.addView(
+                    TextView(context).apply {
+                        text = "✕"
+                        setTextColor(Color.WHITE)
+                        textSize = 14f
+                        gravity = Gravity.CENTER
+                        // Its own dark disc: the page behind it could be any colour.
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(Color.parseColor("#99000000"))
+                        }
+                        setOnClickListener { onAction(InAppAction.Close) }
+                    },
+                    FrameLayout.LayoutParams((32 * density).toInt(), (32 * density).toInt()).apply {
+                        gravity = Gravity.TOP or Gravity.END
+                        val margin = (12 * density).toInt()
+                        setMargins(margin, margin, margin, margin)
+                    },
+                )
+            }
+            return frame
         }
 
         val screen = context.resources.displayMetrics
@@ -748,6 +779,17 @@ object PusherHub {
             buildBlocksContent(context, content, message.blocks, textColor, maxImageHeight, onAction)
         } else {
             buildSimpleContent(context, content, message, textColor, maxImageHeight, onAction)
+        }
+
+        // "Also open it when the card is tapped": the whole card opens the
+        // button's link, counted as a click. The ✕ sits above the card, so it
+        // still only closes. On `content` too: inside the scroll view, a tap
+        // never reaches the card itself.
+        val cardLink = message.buttonDeepLink
+        if (message.contentMode == "simple" && message.cardClick && !cardLink.isNullOrEmpty()) {
+            val openCard = View.OnClickListener { onAction(InAppAction.OpenUrl(cardLink)) }
+            content.setOnClickListener(openCard)
+            card.setOnClickListener(openCard)
         }
 
         // Scrolls once the message is taller than the screen, as it can be
@@ -963,6 +1005,25 @@ object PusherHub {
             },
             "PushHubIamApi",
         )
+        // Transparent, not WebView's default white: the page decides what's
+        // behind it (transparent shows the app; a colour of its own covers it).
+        webView.setBackgroundColor(Color.TRANSPARENT)
+        // A plain link in the page opens like PushHubIamApi.openUrl() — in
+        // the browser, or the app for an app link — counted as a click, and
+        // the message closes; it never loads inside the message itself.
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                request.isForMainFrame && openLink(request.url.toString())
+
+            @Deprecated("Android 6 and older call this one instead")
+            override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = openLink(url)
+
+            private fun openLink(url: String): Boolean {
+                if (url.startsWith("about:") || url.startsWith("javascript:") || url.startsWith("data:")) return false
+                mainHandler.post { onAction(InAppAction.OpenUrl(url)) }
+                return true
+            }
+        }
         webView.loadDataWithBaseURL(null, message.htmlContent ?: "", "text/html", "UTF-8", null)
         return webView
     }
@@ -1480,6 +1541,8 @@ data class InAppMessage(
     val padding: Int?,
     val dismissAfterSeconds: Int?,
     val customData: Map<String, Any?>?,
+    /** "Also open it when the card is tapped": the whole card opens [buttonDeepLink] (Simple messages). */
+    val cardClick: Boolean = false,
 ) {
     companion object {
         fun fromJson(json: JSONObject): InAppMessage {
@@ -1508,6 +1571,7 @@ data class InAppMessage(
                     null
                 },
                 customData = json.optJSONObject("custom_data")?.toMap(),
+                cardClick = json.optBoolean("card_click", false),
             )
         }
     }
