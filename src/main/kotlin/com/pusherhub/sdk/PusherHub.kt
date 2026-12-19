@@ -43,6 +43,8 @@ import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
@@ -734,6 +736,9 @@ object PusherHub {
                     },
                 )
             }
+            // The page and the ✕ start below the status bar and end above
+            // the navigation bar; what's behind them there shows the app.
+            keepClearOfSystemBars(frame) { left, top, right, bottom -> frame.setPadding(left, top, right, bottom) }
             return frame
         }
 
@@ -828,22 +833,55 @@ object PusherHub {
 
         outer.addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, fill))
 
-        if (message.showCloseButton) {
-            outer.addView(
-                TextView(context).apply {
-                    text = "✕"
-                    setTextColor(textColor)
-                    textSize = 16f
-                    setPadding(dp(12), dp(12), dp(12), dp(12))
-                    setOnClickListener { onAction(InAppAction.Close) }
-                },
-                FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    gravity = Gravity.TOP or Gravity.END
-                },
-            )
+        val closeView = if (message.showCloseButton) {
+            TextView(context).apply {
+                text = "✕"
+                setTextColor(textColor)
+                textSize = 16f
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                setOnClickListener { onAction(InAppAction.Close) }
+            }.also { close ->
+                outer.addView(
+                    close,
+                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        gravity = Gravity.TOP or Gravity.END
+                    },
+                )
+            }
+        } else {
+            null
+        }
+
+        keepClearOfSystemBars(outer) { left, top, right, bottom ->
+            if (isFullscreen) {
+                // The card still fills the screen; its content and the ✕
+                // move clear of the bars.
+                scroll.setPadding(left, top, right, bottom)
+                closeView?.let { close ->
+                    close.layoutParams = (close.layoutParams as FrameLayout.LayoutParams).apply { setMargins(left, top, right, 0) }
+                }
+            } else {
+                outer.setPadding(outerMargin + left, outerMargin + top, outerMargin + right, outerMargin + bottom)
+            }
         }
 
         return outer
+    }
+
+    /**
+     * Android 15 and newer lay an app's windows out edge to edge, this
+     * message's too: without this, the top of a message and its ✕ sit under
+     * the status bar, out of sight and out of reach, and a bottom sheet
+     * under the navigation bar. Hands [apply] how far the status bar,
+     * navigation bar and any camera cut-out reach into the message: all 0
+     * where they don't, as on older Android.
+     */
+    private fun keepClearOfSystemBars(view: View, apply: (left: Int, top: Int, right: Int, bottom: Int) -> Unit) {
+        ViewCompat.setOnApplyWindowInsetsListener(view) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            apply(bars.left, bars.top, bars.right, bars.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
     }
 
     private fun buildSimpleContent(context: Context, container: LinearLayout, message: InAppMessage, textColor: Int, maxImageHeight: Int, onAction: (InAppAction) -> Unit) {

@@ -48,6 +48,9 @@ import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import com.google.firebase.messaging.FirebaseMessaging;
 import com.google.firebase.messaging.FirebaseMessagingService;
 import com.google.firebase.messaging.RemoteMessage;
@@ -878,6 +881,9 @@ public final class PusherHub {
                 closeParams.setMargins(margin, margin, margin, margin);
                 frame.addView(close, closeParams);
             }
+            // The page and the ✕ start below the status bar and end above
+            // the navigation bar; what's behind them there shows the app.
+            keepClearOfSystemBars(frame, frame::setPadding);
             return frame;
         }
 
@@ -956,8 +962,9 @@ public final class PusherHub {
 
         outer.addView(card, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, fill));
 
+        TextView closeButton = null;
         if (message.showCloseButton) {
-            TextView closeButton = new TextView(context);
+            closeButton = new TextView(context);
             closeButton.setText("✕");
             closeButton.setTextColor(textColor);
             closeButton.setTextSize(16f);
@@ -970,7 +977,43 @@ public final class PusherHub {
             outer.addView(closeButton, lp);
         }
 
+        TextView close = closeButton;
+        keepClearOfSystemBars(outer, (left, top, right, bottom) -> {
+            if (isFullscreen) {
+                // The card still fills the screen; its content and the ✕
+                // move clear of the bars.
+                scroll.setPadding(left, top, right, bottom);
+                if (close != null) {
+                    FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) close.getLayoutParams();
+                    lp.setMargins(left, top, right, 0);
+                    close.setLayoutParams(lp);
+                }
+            } else {
+                outer.setPadding(outerMargin + left, outerMargin + top, outerMargin + right, outerMargin + bottom);
+            }
+        });
+
         return outer;
+    }
+
+    private interface SystemBarsListener {
+        void apply(int left, int top, int right, int bottom);
+    }
+
+    /**
+     * Android 15 and newer lay an app's windows out edge to edge, this
+     * message's too: without this, the top of a message and its ✕ sit under
+     * the status bar, out of sight and out of reach, and a bottom sheet
+     * under the navigation bar. Hands {@code apply} how far the status bar,
+     * navigation bar and any camera cut-out reach into the message: all 0
+     * where they don't, as on older Android.
+     */
+    private static void keepClearOfSystemBars(View view, SystemBarsListener apply) {
+        ViewCompat.setOnApplyWindowInsetsListener(view, (v, insets) -> {
+            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            apply.apply(bars.left, bars.top, bars.right, bars.bottom);
+            return WindowInsetsCompat.CONSUMED;
+        });
     }
 
     private static int dp(int value, float density) {
