@@ -100,6 +100,12 @@ public final class PusherHub {
     private PusherHub() {
     }
 
+    /**
+     * This SDK file's version. It's sent when the device registers, so the
+     * dashboard's SDK Integration tab can tell you when a newer one is out.
+     */
+    public static final String SDK_VERSION = "1.0.0";
+
     private static final String TAG = "PusherHub";
     private static final String PREFS_NAME = "pushhub_prefs";
     private static final String ANONYMOUS_ID_KEY = "pushhub_anonymous_id_v2";
@@ -1397,6 +1403,8 @@ public final class PusherHub {
                 body.put("city", city);
                 body.put("timezone", timezone);
                 body.put("notification_permission", permission);
+                body.put("sdk", "java");
+                body.put("sdk_version", SDK_VERSION);
 
                 JSONObject response = postJson(baseUrl + "/register-device", body);
                 if (response != null) {

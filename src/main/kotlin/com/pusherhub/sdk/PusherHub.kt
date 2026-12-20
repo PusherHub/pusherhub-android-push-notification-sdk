@@ -78,6 +78,12 @@ import java.util.concurrent.Executors
  */
 object PusherHub {
 
+    /**
+     * This SDK file's version. It's sent when the device registers, so the
+     * dashboard's SDK Integration tab can tell you when a newer one is out.
+     */
+    const val SDK_VERSION = "1.0.0"
+
     private const val TAG = "PusherHub"
     private const val PREFS_NAME = "pushhub_prefs"
     private const val ANONYMOUS_ID_KEY = "pushhub_anonymous_id_v2"
@@ -1223,6 +1229,8 @@ object PusherHub {
                 put("city", city)
                 put("timezone", timezone)
                 put("notification_permission", permission)
+                put("sdk", "kotlin")
+                put("sdk_version", SDK_VERSION)
             }
 
             val response = postJson("$baseUrl/register-device", body)
